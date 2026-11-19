@@ -353,7 +353,6 @@ ggplot(indval_tab, aes(x = reorder(species, stat), y = stat)) +
 
 #### a-bis) CCA sur les relevés du clustering Ward (sans effet Site)
 
-
 ```{r cca-data}
 #| label: cca-data
 
@@ -491,7 +490,6 @@ for (nm in jeux_ell) {
 }
 ```
 
-
 ```{r}
 #| label: cca-sans-spiralis-salina
 #| fig-cap: "CCA sans R. spiralis et T. salina : 2020, 2025, 2020 + 2025"
@@ -537,11 +535,6 @@ for (nm in names(sets_sx)) {
 }
 ```
 
-
-
-
-
-
 Heatmap des corrélations de Spearman entre le recouvrement brut de chaque espèce et chaque variable environnementale, sur les relevés d'un jeu de la CCA (`jeu_heat`). Pour le jeu 2020 + 2025, les lagunes sont répétées : les p-values sont indicatives.
 
 ```{r fig-cca-heatmap}
@@ -575,7 +568,8 @@ pheatmap(r_heat, cluster_rows = nrow(r_heat) > 2, cluster_cols = TRUE,
          breaks = seq(-1, 1, length.out = 101))
 ```
 
-Test heatma p sur groupes de cluster 
+Test heatma p sur groupes de cluster
+
 ```{r}
 #| label: fig-heatmap-groupes
 #| fig-cap: "Corrélation de Spearman groupes du clustering / variables environnementales (* p<.05, ** p<.01, *** p<.001)"
@@ -605,8 +599,6 @@ pheatmap(r_gh, cluster_rows = FALSE, cluster_cols = TRUE,
          color = colorRampPalette(rev(RColorBrewer::brewer.pal(11, "PuOr")))(100),
          breaks = seq(-1, 1, length.out = 101))
 ```
-
-
 
 #### b)PERMANOVA appariée - Composition globale : effet Site et Année
 
@@ -1917,8 +1909,7 @@ p_lampro_list$salinity   # exemple : accès à un graphique individuel
 
 Figure composite : 3 espèces
 
-
-```{r} 
+```{r}
 #| label: niche-composite
 
 # Étiquettes et couleurs par espèce (palette colorblind)
@@ -2025,3 +2016,22 @@ tab_signif %>%
   pivot_wider(names_from = espece, values_from = signif)
 ```
 
+```{r}
+#| label: niche-composite-ab
+#| fig-cap: "Niche réalisée des trois espèces : (a) gradients hydrologiques et salinité, (b) gradients sédimentaires et matière organique"
+#| fig-width: 20
+#| fig-height: 9
+
+# Deux figures l'une au-dessus de l'autre, avec les lettres a et b
+p_niche_ab <- (p_niche_composite_1 | p_niche_composite_2) +
+  plot_annotation(tag_levels = "a") &
+  theme(plot.tag     = element_text(size = 30, face = "bold"),
+        axis.text    = element_text(size = 20),                      # valeurs des axes
+        axis.title   = element_text(size = 25),                      # "Predicted frequency"
+        strip.text.x = element_text(size = 25),                      # noms des variables
+        strip.text.y = element_text(size = 25, face = "italic"))    # noms des espèces
+
+p_niche_ab
+
+##ggsave("niche_composite_ab.svg", plot = p_niche_ab, width = 11, height = 16, units = "in")
+```
