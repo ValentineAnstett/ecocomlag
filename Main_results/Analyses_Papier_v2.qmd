@@ -30,7 +30,11 @@ library(here)        # chemins relatifs -> reproductible sur n'importe quelle ma
 library(permute)     
 library(corrplot)
 # library(comple)
+
+#Essai palettes de couleurs
 library(wesanderson)
+library(poisonfrogs)
+library(unikn)
 
 # ------------------------------------------------------------------
 # Graine unique pour TOUT le document (clustering, permutations, sélection...)
@@ -58,7 +62,7 @@ env_vars <- c("organic_matter", "ilr_fines_vs_sand", "ilr_clay_vs_silt",
               "water_level", "Surface", "salinity",
               "mise_en_eau_num")
 
-# Libellés d'affichage des variables environnementales : UNE seule définition
+# Libellés d'affichage des variables environnementales
 # (noms = colonnes du tableau, valeurs = libellés des figures)
 vars_env <- c(
   salinity = "Salinity", organic_matter = "Organic matter",
@@ -66,9 +70,9 @@ vars_env <- c(
   water_level = "Water Column Height (cm)", Surface = "Surface (m²)", mise_en_eau_num = "Reflooding date (j)"
 )
 
-# Noms d'espèces abrégés ("Althenia.filiformis" -> "A. filiformis") : une seule définition
+# Noms d'espèces abrégés ("Althenia.filiformis" -> "A. filiformis")
 abbrev_species <- function(x) {
-  ifelse(grepl("^[A-Z]\\. ", x), x,                     # déjà abrégé : on ne touche pas
+  ifelse(grepl("^[A-Z]\\. ", x), x,                    
          sapply(strsplit(gsub("\\.", " ", x), " "),
                 function(p) paste0(substr(p[1], 1, 1), ". ", paste(p[-1], collapse = " "))))
 }
@@ -96,7 +100,7 @@ df_all <- read_csv(data_path, show_col_types = FALSE) %>%
   filter(!(ID_LAG %in% outlier_lagoons)) %>%
   rename(Ruppia.spiralis = Ruppia.cirrhosa)
 
-# Noms d'espèces abrégés ("Althenia.filiformis" -> "A. filiformis") pour TOUT le document
+# Noms d'espèces abrégés ("Althenia.filiformis" -> "A. filiformis") pour TOUT le document (a verifier doublon avec au dessus)
 sp_raw <- setdiff(colnames(df_all), c(meta_cols, env_vars, non_species, non_vars))
 names(df_all)[match(sp_raw, names(df_all))] <- abbrev_species(sp_raw)
 stopifnot(!anyDuplicated(names(df_all)))
@@ -156,7 +160,7 @@ comm_chi      <- as.matrix(comm_all_chi[rows_chi, sp_keep_chi, drop = FALSE])
 comm_meta_chi <- meta_all_chi[rows_chi, ]
 rownames(comm_chi) <- paste(comm_meta_chi$ID_LAG, comm_meta_chi$Year, sep = "_")
 
-# Distance euclidienne sur les abondances transformées ("chi.square" = distance du chi²)
+# Distance euclidienne sur les abondances transformées
 dist_chi <- dist(decostand(comm_chi, method = dist_metric))
 cat("Relevés :", nrow(comm_chi), "| lagunes :", n_distinct(comm_meta_chi$ID_LAG),
     "| espèces :", ncol(comm_chi), "\n")
@@ -180,7 +184,7 @@ barplot(pct_afc, names.arg = seq_along(pct_afc), xlab = "Axis", ylab = "% inerti
 sc_site_afc <- as.data.frame(scores(afc_chi, display = "sites",   scaling = 3, choices = 1:2))
 sc_sp_afc   <- as.data.frame(scores(afc_chi, display = "species", scaling = 3, choices = 1:2))
 sc_site_afc$Year  <- factor(comm_meta_chi$Year)
-sc_sp_afc$Species <- sub("^(.)[^.]*\\.(.*)$", "\\1. \\2", rownames(sc_sp_afc))   # "A. filiformis"
+sc_sp_afc$Species <- sub("^(.)[^.]*\\.(.*)$", "\\1. \\2", rownames(sc_sp_afc))   # "A. filiformis" = redondant ? 
 
 p_afc <- ggplot() +
   geom_hline(yintercept = 0, colour = "grey70") + geom_vline(xintercept = 0, colour = "grey70") +
@@ -204,7 +208,7 @@ hc_chi <- hclust(dist_chi, method = "ward.D2")   # clustering hiérarchique, lie
 
 k_chi      <- 4                                  # nombre de groupes (3 ou 4 donnent des groupes interprétables)
 groups_chi <- cutree(hc_chi, k = k_chi)
-print(table(groups_chi))                         # tailles des groupes
+print(table(groups_chi))                         # info tailles des groupes
 
 # Table de tous les relevés : clusters 1..k, et groupe 0 = relevés sans aucune espèce
 groupes_df_chi <- bind_rows(
@@ -258,7 +262,7 @@ leaf_pos_chi <- dend_chi$labels %>%
          group  = factor(groups_chi[as.character(label)], levels = seq_len(k_chi))) %>%
   arrange(x)
 
-# Positions des espèces (dans l'ordre manuel), sous l'arbre
+# Positions des espèces (dans l'ordre manuel défini), sous l'arbre
 sp_pos_chi <- data.frame(
   species = colnames(comm_chi_ord),
   x_plot  = seq(min(leaf_pos_chi$x_plot), max(leaf_pos_chi$x_plot), length.out = ncol(comm_chi_ord)),
@@ -273,7 +277,7 @@ links_chi <- as.data.frame(comm_chi_ord) %>%
   left_join(leaf_pos_chi %>% dplyr::select(site, x_site = x_plot, y_site = y_plot), by = "site") %>%
   left_join(sp_pos_chi   %>% dplyr::select(species, x_sp = x_plot, y_sp = y_plot), by = "species")
 
-col_chi <- as.vector(wes_palette("GrandBudapest2", k_chi, type = "discrete"))
+col_chi <-  c("#732937", "#E8B84A", "#2A9D8F", "#A9B8E8")[seq_len(k_chi)]
 shp_chi <- c(21, 22, 24, 23)[seq_len(k_chi)]
 
 p_dendro_chi <- ggplot() +
@@ -309,16 +313,15 @@ p_dendro_chi
 #| label: confusion-matrix-groupes
 #| tbl-cap: "Matrice de confusion : changement de groupe de composition entre 2020 et 2025 (0 = sans végétation)"
 
-# groupes_df_chi (construit dans le chunk 'hclust-chi2') contient déjà TOUS les
+# groupes_df_chi (construit dans le chunk 'hclust-chi2') contient déjà tous les
 # relevés, y compris ceux sans végétation (groupe = 0)
 groupes_wide <- groupes_df_chi %>%
   filter(Year %in% c(2020, 2025)) %>%
   pivot_wider(id_cols = ID_LAG, names_from = Year, values_from = groupe,
               names_prefix = "groupe_") %>%
-  drop_na()   # on ne garde que les lagunes présentes aux DEUX dates
+  drop_na()   # ne garde que les lagunes présentes aux 2 dates
 
-# Matrice de confusion : lignes = groupe en 2020, colonnes = groupe en 2025
-# Niveaux forcés à 0:k_chi pour que TOUS les groupes apparaissent, y compris à 0 occurrence
+# Matrice de confusion 
 niveaux_groupes <- 0:k_chi
 conf_mat <- table(
   Groupe_2020 = factor(groupes_wide$groupe_2020, levels = niveaux_groupes),
@@ -330,7 +333,7 @@ cat("Lagunes ayant changé de groupe :",
     sum(groupes_wide$groupe_2020 != groupes_wide$groupe_2025), "/", nrow(groupes_wide), "\n")
 ```
 
-On caractérise ensuite chaque groupe par ses espèces indicatrices (méthode IndVal de Dufrêne & Legendre, via `multipatt`). Cette étape reste descriptive et ne dépend pas de la question de significativité soulevée ci-dessus.
+On caractérise ensuite chaque groupe par ses espèces indicatrices (méthode IndVal de Dufrêne & Legendre, via `multipatt`). Cette étape reste descriptive et ne dépend pas de la question de significativité.
 
 ```{r indval}
 #| label: indval
@@ -428,14 +431,14 @@ plot_cca <- function(mod, d, titre) {
   ggplot() +
     geom_hline(yintercept = 0, colour = "grey70") + geom_vline(xintercept = 0, colour = "grey70") +
      geom_point(data = sc_site, aes(CCA1, CCA2, colour = Year, shape = Year), size = 3, alpha = 0.7) +
-    scale_colour_manual(values = c("2020" = "#0072B2", "2025" = "#CC79A7"), name = "Year") +
+    scale_colour_manual(values = c("2020" = "#88CCEE", "2025" = "#A9B8E8"), name = "Year") +
     scale_shape_manual(values = c("2020" = 16, "2025" = 15), name = "Year") +
     geom_segment(data = sc_env, aes(x = 0, y = 0, xend = x, yend = y),
-                 arrow = arrow(length = unit(0.25, "cm")), colour = "#E69F00") +
-    geom_text_repel(data = sc_env, aes(x, y, label = Var), colour = "#E69F00", size = 6,
+                 arrow = arrow(length = unit(0.25, "cm")), colour = "#882255") +
+    geom_text_repel(data = sc_env, aes(x, y, label = Var), colour = "#882255", size = 6,
                     fontface = "bold", max.overlaps = Inf) +
-    geom_point(data = sc_sp, aes(CCA1, CCA2), colour = "#009E73", size = 4) +
-    geom_text_repel(data = sc_sp, aes(CCA1, CCA2, label = Species), colour = "#009E73", size = 6,
+    geom_point(data = sc_sp, aes(CCA1, CCA2), colour = "#117733", size = 4) +
+    geom_text_repel(data = sc_sp, aes(CCA1, CCA2, label = Species), colour = "#117733", size = 6,
                     fontface = "bold.italic", max.overlaps = Inf) +
     coord_fixed(xlim = c(-lim, lim), ylim = c(-lim, lim)) +
     labs(title = titre, x = paste0("CCA1 (", round(eig[1], 1), "%)"), y = paste0("CCA2 (", round(eig[2], 1), "%)")) +
@@ -458,36 +461,12 @@ for (nm in names(sets_cca)) {
 ```
 
 ```{r}
-#| label: cca-ellipses-sites
-#| fig-cap: "CCA avec ellipses par site"
-#| fig-width: 10
-#| fig-height: 9
+nm <- tail(names(sets_cca), 1)  
 
-jeux_ell <- names(sets_cca)        # ex. "2020 + 2025" seulement, ou c("2020", "2025")
+p <- plot_cca(cca_models[[nm]], sets_cca[[nm]]$d, paste0("Ward, ", nm))
+p   # affichage seul
 
-site_lookup <- macro %>% dplyr::distinct(ID_LAG, Year, Site)
-
-for (nm in jeux_ell) {
-  mod <- cca_models[[nm]]
-  d   <- sets_cca[[nm]]$d
-
-  # Scores des relevés (mêmes scores que dans plot_cca) + site de chaque relevé
-  sc_ell <- as.data.frame(scores(mod, display = "lc", scaling = 2, choices = 1:2))
-  sc_ell$Site <- site_lookup$Site[match(paste(d$ID_LAG, d$Year), paste(site_lookup$ID_LAG, site_lookup$Year))]
-
-  # Centroïdes pour étiqueter chaque site
-  cent_ell <- sc_ell %>% group_by(Site) %>%
-    summarise(CCA1 = mean(CCA1), CCA2 = mean(CCA2), .groups = "drop")
-
-  p <- plot_cca(mod, d, paste0("Ward, ", nm, " (site ellipses)")) +
-    stat_ellipse(data = sc_ell, aes(CCA1, CCA2, group = Site),
-                 inherit.aes = FALSE, type = "norm", level = 0.8,      # ellipse contenant ~80 % des relevés du site
-                 colour = "grey30", linewidth = 0.7, linetype = "dashed") +
-    geom_label(data = cent_ell, aes(CCA1, CCA2, label = Site),
-               inherit.aes = FALSE, size = 5, fontface = "bold", alpha = 0.7, label.size = 0)
-  print(p)
-  # ggsave(paste0("figure_cca_ellipses_", gsub(" \\+ ", "_", nm), ".svg"), plot = p, width = 10, height = 9, units = "in")
-}
+#ggsave("figure_cca_ward_2020_2025.svg", plot = p, width = 10, height = 9, units = "in")
 ```
 
 ```{r}
@@ -533,71 +512,6 @@ for (nm in names(sets_sx)) {
   print(p)
   # ggsave(paste0("figure_cca_sans_sp_sal_", gsub(" \\+ ", "_", nm), ".svg"), plot = p, width = 10, height = 9, units = "in")
 }
-```
-
-Heatmap des corrélations de Spearman entre le recouvrement brut de chaque espèce et chaque variable environnementale, sur les relevés d'un jeu de la CCA (`jeu_heat`). Pour le jeu 2020 + 2025, les lagunes sont répétées : les p-values sont indicatives.
-
-```{r fig-cca-heatmap}
-#| label: fig-cca-heatmap
-#| fig-cap: "Corrélation de Spearman espèces / variables environnementales (* p<.05, ** p<.01, *** p<.001)"
-
-jeu_heat <- "2020 + 2025"             # ou "2020", "2025"
-s_heat <- sets_cca[[jeu_heat]]
-Y_heat <- s_heat$Y
-X_heat <- as.data.frame(s_heat$d[, vars_cca])           # variables non standardisées
-
-r_heat <- matrix(NA_real_, nrow = ncol(Y_heat), ncol = ncol(X_heat),
-                 dimnames = list(colnames(Y_heat), colnames(X_heat)))
-p_heat <- r_heat
-for (sp in colnames(Y_heat)) for (ev in colnames(X_heat)) {
-  test <- suppressWarnings(cor.test(Y_heat[[sp]], X_heat[[ev]], method = "spearman"))
-  r_heat[sp, ev] <- test$estimate; p_heat[sp, ev] <- test$p.value
-}
-stars_heat  <- ifelse(p_heat < 0.001, "***", ifelse(p_heat < 0.01, "**", ifelse(p_heat < 0.05, "*", "")))
-labels_heat <- matrix(paste0(round(r_heat, 2), stars_heat), nrow = nrow(r_heat), dimnames = dimnames(r_heat))
-
-rownames(r_heat) <- rownames(labels_heat) <- abbrev_species(rownames(r_heat))
-colnames(r_heat) <- colnames(labels_heat) <- vars_env[colnames(r_heat)]
-
-cat("Jeu :", jeu_heat, "|", nrow(Y_heat), "relevés |", ncol(Y_heat), "espèces\n")
-
-pheatmap(r_heat, cluster_rows = nrow(r_heat) > 2, cluster_cols = TRUE,
-         display_numbers = labels_heat, fontsize_number = 10,
-         fontsize = 12, fontsize_row = 14, fontsize_col = 12, angle_col = 45,
-         color = colorRampPalette(rev(RColorBrewer::brewer.pal(11, "PuOr")))(100),
-         breaks = seq(-1, 1, length.out = 101))
-```
-
-Test heatma p sur groupes de cluster
-
-```{r}
-#| label: fig-heatmap-groupes
-#| fig-cap: "Corrélation de Spearman groupes du clustering / variables environnementales (* p<.05, ** p<.01, *** p<.001)"
-
-d_gh <- sets_cca[["2020 + 2025"]]$d          # relevés de la CCA, avec leur groupe Ward (colonne 'groupe')
-grp_gh <- sort(unique(d_gh$groupe))
-n_gh   <- table(d_gh$groupe)
-
-r_gh <- matrix(NA_real_, nrow = length(grp_gh), ncol = length(vars_cca),
-               dimnames = list(paste0("G", grp_gh, " (n = ", n_gh[as.character(grp_gh)], ")"), vars_cca))
-p_gh <- r_gh
-
-for (i in seq_along(grp_gh)) for (ev in vars_cca) {
-  # Appartenance au groupe (0/1) contre la variable : corrélation de Spearman
-  test <- suppressWarnings(cor.test(as.numeric(d_gh$groupe == grp_gh[i]), d_gh[[ev]], method = "spearman"))
-  r_gh[i, ev] <- test$estimate
-  p_gh[i, ev] <- test$p.value
-}
-
-stars_gh  <- ifelse(p_gh < 0.001, "***", ifelse(p_gh < 0.01, "**", ifelse(p_gh < 0.05, "*", "")))
-labels_gh <- matrix(paste0(round(r_gh, 2), stars_gh), nrow = nrow(r_gh), dimnames = dimnames(r_gh))
-colnames(r_gh) <- colnames(labels_gh) <- vars_env[colnames(r_gh)]
-
-pheatmap(r_gh, cluster_rows = FALSE, cluster_cols = TRUE,
-         display_numbers = labels_gh, fontsize_number = 10,
-         fontsize = 12, fontsize_row = 14, fontsize_col = 12, angle_col = 45,
-         color = colorRampPalette(rev(RColorBrewer::brewer.pal(11, "PuOr")))(100),
-         breaks = seq(-1, 1, length.out = 101))
 ```
 
 #### b)PERMANOVA appariée - Composition globale : effet Site et Année
@@ -760,6 +674,8 @@ tbi_result <- data.frame(
   left_join(macro_t1 %>% dplyr::select(ID_LAG, Site), by = "ID_LAG")
 
 tbi_result %>% arrange(desc(change)) %>% head(5)
+
+
 ```
 
 ```{r tbi-plot}
@@ -775,13 +691,19 @@ site_order <- tbi_result %>%
 
 tbi_result <- tbi_result %>% mutate(Site = factor(Site, levels = site_order))
 
+# Nombre de lagunes par site (une ligne de tbi_result = une lagune)
+n_site <- tbi_result %>% count(Site)
+
 p_tbi_site <- ggplot(tbi_result, aes(Site, change)) +
   geom_boxplot(fill = "#8ECFC9") +
   geom_jitter(width = 0.2, size = 1, alpha = 0.7, color = "grey70") +
   geom_hline(yintercept = 0, color = "grey80") +
+  geom_text(data = n_site, aes(x = Site, y = 1.1, label = paste0("n = ", n)),
+            inherit.aes = FALSE, size = 7) +                       # n au-dessus de chaque boîte
+  coord_cartesian(ylim = c(0, 1.12)) +                             # place pour les étiquettes n
   labs(x = "Site", y = "TBI - Total dissimilarity") +
   theme_minimal(base_size = 18) +
-  theme(axis.text = element_text(size = 18, face = "bold")) 
+  theme(axis.text = element_text(size = 18, face = "bold"))
 
 p_tbi_site
 ```
@@ -796,10 +718,10 @@ test_gp <- wilcox.test(diff_gp, mu = 0)
 
 p_tbi_gp <- ggplot(tbi_result, aes(pertes, gains)) +
   geom_point(size = 1.5, color = "grey70") +
-  geom_abline(slope = 1, intercept = 0, color = "#009E73", linewidth = 1.8) +
-  geom_abline(slope = 1, intercept = delta, color = "#D55E00",
+  geom_abline(slope = 1, intercept = 0, color = "#44AA99", linewidth = 1.8) +
+  geom_abline(slope = 1, intercept = delta, color = "#CC6677",
               linetype = "dotted", linewidth = 1.8) +
-  annotate("text", x = 0.03, y = 0.97, hjust = 0, vjust = 1, size = 4.5,
+  annotate("text", x = 0.03, y = 0.97, hjust = 0, vjust = 1, size = 8,
            label = paste0("delta = ", round(delta, 3))) +
   coord_equal(xlim = c(0, 1), ylim = c(0, 1), expand = FALSE, clip = "on") +
   labs(x = "Losses B/(2A+B+C)", y = "Gains C/(2A+B+C)") +
@@ -816,16 +738,20 @@ Figure composite
 ```{r}
 #| label: fig-tbi-panel
 #| fig-cap: "TBI par site et gains vs pertes, cote à cote"
+#| fig-width: 18
+#| fig-height: 10
 
 p_tbi_panel <- (p_tbi_site + p_tbi_gp) +
   plot_layout(ncol = 2) +
   plot_annotation(tag_levels = "a") &
-  theme(plot.tag = element_text(size = 20, face = "bold"))
+  theme(plot.tag   = element_text(size = 30, face = "bold"),
+        axis.text  = element_text(size = 22, face = "bold"),      # valeurs des axes
+        axis.title = element_text(size = 24))                     # titres des axes
 
 p_tbi_panel
 
-#ggsave("figure_tbi_panel_finaleV2.svg", plot = p_tbi_panel, width = 16, height = 9, units = "in")
-#ggsave("figure_tbi_panel_finaleV2.png", plot = p_tbi_panel, width = 16, height = 9, units = "in")
+#ggsave("figure_tbi_panel_finaleV2.svg", plot = p_tbi_panel, width = 18, height = 10, units = "in")
+#ggsave("figure_tbi_panel_finaleV2.png", plot = p_tbi_panel, width = 18, height = 10, units = "in")
 ```
 
 On construit ensuite le tableau des variables explicatives : le Delta (2025 - 2020) de chaque variable environnementale, pour chaque lagune.
@@ -849,9 +775,7 @@ df_model <- tbi_result %>% inner_join(delta_envir, by = "ID_LAG")
 ```
 
 ::: callout-note
-**Avant de modéliser : distribution du TBI et des variables Delta**
-
-Avant de choisir/valider un LM simple, on regarde la distribution brute de la variable réponse (`change`, la dissimilarité totale D) et de chaque variable explicative Delta, avec un test de normalité (Shapiro-Wilk) à titre indicatif. On regarde aussi si l'amplitude du changement (Delta) dépend du niveau moyen de la variable sur les deux dates .
+**Avant de modéliser : distribution du TBI et des variables D**
 :::
 
 ```{r tbi-distributions}
@@ -979,8 +903,6 @@ par(mfrow = c(1, 1))
 ```{r}
 #| label: tbi-lm-diagnostic
 
-# Keep only Delta variables that actually vary among the 37 lagoons
-# (Surface and dist_trait_cote_m are time-invariant: Delta = 0 everywhere)
 sd_delta <- sapply(df_model_veg[, env_delta_names], sd, na.rm = TRUE)
 print(round(sd_delta, 3))
 env_delta_var <- names(sd_delta)[sd_delta > 0]
@@ -988,10 +910,10 @@ cat("Delta variables removed (no temporal variation):",
     setdiff(env_delta_names, env_delta_var), "\n")
 cat("n lagoons:", nrow(df_model_veg), "| n predictors:", length(env_delta_var), "\n")
 
-# Correlations between the retained Delta variables
+# Correlation entre les deltas 
 print(round(cor(df_model_veg[, env_delta_var]), 2))
 
-# VIF on the retained Delta variables (same sample as the LM)
+# VIF sur les deltas
 vif_delta <- sapply(env_delta_var, function(v) {
   fit <- lm(as.formula(paste(v, "~ .")), data = df_model_veg[, env_delta_var])
   1 / (1 - summary(fit)$r.squared)
@@ -1002,19 +924,18 @@ print(round(vif_delta, 2))
 ```{r tbi-lm}
 #| label: tbi-lm
 
-# LMs on lagoons with vegetation in BOTH years, using only the Delta variables
-# with temporal variation (env_delta_var, defined in 'tbi-lm-diagnostic').
-# Additive model, no variable selection.
+# MTLs avec de la végétation les 2 annees, on utilise les variables deltas avec une variation 
+# Model additif (?) pas de selection de variables
 cat("n lagoons:", nrow(df_model_veg), "| n predictors:", length(env_delta_var), "\n")
 
 df_lm_change <- df_model_veg %>% dplyr::select(change, all_of(env_delta_var))
 modele_change <- lm(change ~ ., data = df_lm_change)
 summary(modele_change)
 
-# Residual diagnostics
+# Résidus 
 par(mfrow = c(2, 2)); plot(modele_change); par(mfrow = c(1, 1))
 plot(modele_change, which = 4)                  # Cook's distance
-shapiro.test(residuals(modele_change))          # normality of the residuals
+shapiro.test(residuals(modele_change))          # normalité
 
 df_lm_pertes <- df_model_veg %>% dplyr::select(pertes, all_of(env_delta_var))
 modele_pertes <- lm(pertes ~ ., data = df_lm_pertes)
@@ -1025,7 +946,7 @@ summary(modele_pertes)
 
 ### a) Wilcoxon par espèce (changement d'abondance 2020 vs 2025)
 
-Section conservée à l'identique : test de Wilcoxon apparié par espèce (correction de Benjamini-Hochberg pour tests multiples), complémentaire à la modélisation de niche ci-dessus.
+Test de Wilcoxon apparié par espèce
 
 ```{r species-wilcoxon}
 #| label: wilcoxon-especes
@@ -1051,10 +972,6 @@ resultats$p_adj <- p.adjust(resultats$p_value, method = "BH")
 resultats <- resultats[order(resultats$p_value), ]
 resultats
 ```
-
-::: callout-warning
-Un test de Wilcoxon est répété pour chaque espèce : la colonne `p_adj` (correction de Benjamini-Hochberg) est à utiliser de préférence à `p_value` brute pour décider quelles espèces ont réellement changé.
-:::
 
 ```{r species-plot}
 #| label: fig-especes-signif
@@ -1112,8 +1029,6 @@ for (v in env_vars) {
 ```
 
 Permet de mieux comprendre la structure de l'échantillonnage.
-
-Je te laisse regarder, pour moi le plus gros problème est que surface a une longue queue de distribution (et c'est sans doute explicable mathématiquement, a cause du carré pour calculer l'aire) -\> je passerai ça en *log*.
 
 ### 
 
@@ -1916,13 +1831,13 @@ Figure composite : 3 espèces
 sp_niche  <- c(alth   = abbrev_species("Althenia.filiformis"),
                rup    = abbrev_species("Ruppia.maritima"),
                lampro = abbrev_species("Lamprothamnium.papulosum"))
-col_niche <- setNames(c("#009E73", "#0072B2", "#E69F00"), sp_niche)
+col_niche <- setNames(c("#44AA99", "#332288", "#CC6677"), sp_niche)
 
-# Ordre des colonnes (à modifier librement) : doit contenir TOUTES les variables tracées
+# Ordre des colonnes (à modifier librement)
 ordre_cols_niche <- c("mise_en_eau_num","water_level", "salinity", "ilr_fines_vs_sand", "organic_matter", "ilr_clay_vs_silt")
 lev_cols_niche <- unname(vars_env[ordre_cols_niche])
 
-# Une table pour les 3 espèces (copies : pred_* et rug_* ne sont pas modifiés)
+# Une table pour les 3 espèces
 pred_niche_all <- bind_rows(
   pred_alth %>% mutate(espece = sp_niche[["alth"]]),
   pred_rup  %>% mutate(espece = sp_niche[["rup"]]),
