@@ -1117,7 +1117,7 @@ ggplot(data = data_alth, aes(x = mise_en_eau_num, y = espece)) +
 
 ```
 
-### Modèlisation
+### Modelisation
 
 ```{r}
 
@@ -1177,7 +1177,7 @@ round(conc$observed, 1) # regarde simplement la concurvité des données d'entr�
 # Interprétation des mécanismes écologiques : potentiellementtrès problématique (on ne sépare pas les effets)
 
 # Plot[plot de visualisation basique, attention ordonnée = echelle LOGIT]
-plot(m_alth)
+plot.gam(m_alth)
 
 ```
 
@@ -1274,6 +1274,33 @@ p_alth_list$salinity   # exemple : accès à un graphique individuel
 
 # #ggsave("alth_panel.svg", plot = p_alth_panel, width = 12, height = 7, units = "in")
 # #ggsave("alth_salinity.svg", plot = p_alth_list$salinity, width = 5, height = 4, units = "in")
+```
+
+```{r}
+# Point de référence : toutes les variables à leur médiane, Year = 2025
+nd0 <- as.data.frame(as.list(med_alth))
+nd0$Year <- factor("2025", levels = levels(data_alth$Year))
+nd0$Site <- data_alth$Site[1]; nd0$ID_LAG <- data_alth$ID_LAG[1]
+
+Xp <- predict(m_alth, newdata = nd0, type = "lpmatrix",
+              exclude = c("s(Site)", "s(ID_LAG)"))
+V  <- vcov(m_alth)
+
+# Variance totale de la prédiction et part de chaque bloc
+var_tot <- drop(Xp %*% V %*% t(Xp))
+blocs <- list(
+  Intercept = 1,
+  Year      = grep("^Year", colnames(Xp)),
+  Smooths   = grep("^s\\((?!Site|ID_LAG)", colnames(Xp), perl = TRUE)
+)
+part <- sapply(blocs, function(j) drop(Xp[, j, drop = FALSE] %*% V[j, j, drop = FALSE] %*% t(Xp[, j, drop = FALSE])))
+round(c(part, covariances = var_tot - sum(part), total = var_tot), 3)
+round(100 * part / var_tot)   # % de la variance due à chaque bloc
+
+# Effet du retrait de s(Site) sur l'erreur standard de l'intercept
+m_alth_noSite <- update(m_alth, . ~ . - s(Site, bs = "re"))
+c(avec_Site = sqrt(vcov(m_alth)[1, 1]), sans_Site = sqrt(vcov(m_alth_noSite)[1, 1]))
+summary(m_alth)$s.table[c("s(Site)", "s(ID_LAG)"), ]   # taille des effets aléatoires
 ```
 
 ### Ruppia
@@ -1949,4 +1976,222 @@ p_niche_ab <- (p_niche_composite_1 | p_niche_composite_2) +
 p_niche_ab
 
 ##ggsave("niche_composite_ab.svg", plot = p_niche_ab, width = 11, height = 16, units = "in")
+```
+
+```{r}
+#| label: niche-moyenne-sites
+#| fig-cap: "Niche réalisée des trois espèces, prédictions moyennées sur les sites échantillonnés : (a) gradients hydrologiques et salinité, (b) gradients sédimentaires et matière organique"
+#| fig-width: 20
+#| fig-height: 9
+
+# ------------------------------------------------------------------
+# Paramètres
+# ------------------------------------------------------------------
+nsim_niche     <- 2000     # tirages dans la loi a posteriori des coefficients
+n_pts_niche    <- 200      # points par courbe
+year_ref_niche <- "2025"   # année de référence
+poids_sites    <- "egal"   # "egal" = chaque site compte pareil ; "lagunes" = pondéré par le nb de lagunes
+uncond_niche   <- FALSE    # TRUE = ajoute l'incertitude sur les paramètres de lissage (IC un peu plus larges)
+
+modeles_niche <- list(
+  alth   = list(model = m_alth,   data = data_alth,   med = med_alth,   vars = vars_pred_alth),
+  rup    = list(model = m_rup,    data = data_rup,    med = med_rup,    vars = vars_pred_rup),
+  lampro = list(model = m_lampro, data = data_lampro, med = med_lampro, vars = vars_pred_lampro)
+)
+
+# ------------------------------------------------------------------
+# Courbe de niche pour une variable : prédiction dans chaque site observé
+# (effet lagune exclu, effet site conservé), puis moyenne en probabilité.
+# IC à 95 % par simulation : la confusion intercept / effets site s'annule dans la moyenne.
+# ------------------------------------------------------------------
+predict_curve_sites <- function(var, model, data, med) {
+  x_seq <- seq(quantile(data[[var]], 0.05, na.rm = TRUE),
+               quantile(data[[var]], 0.95, na.rm = TRUE),
+               length.out = n_pts_niche)
+  sites <- levels(data$Site)
+  n_s   <- length(sites)
+
+  # Poids des sites
+  w <- if (poids_sites == "lagunes") {
+    nl <- as.numeric(tapply(data$ID_LAG, data$Site, n_distinct)[sites])
+    nl / sum(nl)
+  } else rep(1 / n_s, n_s)
+
+  # Grille : un bloc de n_pts lignes par site, les autres variables à leur médiane
+  nd <- as.data.frame(as.list(med))[rep(1, n_pts_niche * n_s), , drop = FALSE]
+  rownames(nd) <- NULL
+  nd[[var]] <- rep(x_seq, times = n_s)
+  nd$Site   <- factor(rep(sites, each = n_pts_niche), levels = sites)
+  nd$Year   <- factor(year_ref_niche, levels = levels(data$Year))
+  nd$ID_LAG <- data$ID_LAG[1]                      # arbitraire : ses colonnes sont mises à 0
+
+  # Matrice de prédiction ; colonnes de s(ID_LAG) mises à zéro
+  Xp <- predict(model, newdata = nd, type = "lpmatrix")
+  for (sm in model$smooth) if (sm$label == "s(ID_LAG)") Xp[, sm$first.para:sm$last.para] <- 0
+
+  # Tirages des coefficients
+  B <- withr::with_seed(123, mgcv::rmvn(nsim_niche, coef(model),
+                                        vcov(model, unconditional = uncond_niche)))
+  P  <- plogis(Xp %*% t(B))                        # (n_pts x n_sites) x nsim
+  P0 <- plogis(drop(Xp %*% coef(model)))           # estimation ponctuelle
+
+  # Moyenne pondérée sur les sites
+  bloc <- function(i) (i - 1) * n_pts_niche + seq_len(n_pts_niche)
+  Pm  <- Reduce(`+`, lapply(seq_len(n_s), function(i) w[i] * P[bloc(i), , drop = FALSE]))
+  fit <- Reduce(`+`, lapply(seq_len(n_s), function(i) w[i] * P0[bloc(i)]))
+
+  data.frame(variable = var, x = x_seq, fit = fit,
+             lwr = apply(Pm, 1, quantile, 0.025),
+             upr = apply(Pm, 1, quantile, 0.975))
+}
+
+# ------------------------------------------------------------------
+# Les 3 espèces x toutes les variables : un seul tableau long
+# ------------------------------------------------------------------
+pred_niche_sites <- bind_rows(lapply(names(modeles_niche), function(k) {
+  m <- modeles_niche[[k]]
+  bind_rows(lapply(m$vars, predict_curve_sites, model = m$model, data = m$data, med = m$med)) %>%
+    mutate(espece = sp_niche[[k]])
+})) %>%
+  mutate(espece = factor(espece, levels = sp_niche),
+         variable_label = factor(unname(vars_env[variable]), levels = lev_cols_niche))
+
+# ------------------------------------------------------------------
+# Contrôle : largeur moyenne de l'IC, ancienne méthode vs moyenne sur les sites
+# ------------------------------------------------------------------
+bind_rows(Site_moyen = pred_niche_all, Moyenne_sites = pred_niche_sites, .id = "methode") %>%
+  group_by(espece, methode) %>%
+  summarise(largeur_IC = round(mean(upr - lwr), 3), .groups = "drop") %>%
+  pivot_wider(names_from = methode, values_from = largeur_IC) %>%
+  print()
+
+# ------------------------------------------------------------------
+# Figures (même mise en forme que niche-composite)
+# ------------------------------------------------------------------
+plot_niche_sites <- function(vars) {
+  labs_v <- unname(vars_env[vars])
+  pr <- pred_niche_sites %>% filter(variable_label %in% labs_v) %>%
+    mutate(variable_label = factor(as.character(variable_label), levels = labs_v))
+  rg <- rug_niche_all %>% filter(variable_label %in% labs_v) %>%
+    mutate(variable_label = factor(as.character(variable_label), levels = labs_v))
+
+  ggplot(pr, aes(x, fit)) +
+    geom_ribbon(aes(ymin = lwr, ymax = upr, fill = espece), alpha = 0.2) +
+    geom_line(aes(colour = espece), linewidth = 1.2) +
+    geom_rug(data = rg, aes(x = x), inherit.aes = FALSE, alpha = 0.25, linewidth = 0.3) +
+    facet_grid(espece ~ variable_label, scales = "free_x",
+               labeller = labeller(variable_label = label_wrap_gen(14))) +
+    scale_colour_manual(values = col_niche, guide = "none") +
+    scale_fill_manual(values = col_niche, guide = "none") +
+    scale_y_continuous(limits = c(0, 1), labels = scales::percent) +
+    labs(x = NULL, y = "Predicted frequency") +
+    theme_bw(base_size = 14) +
+    theme(panel.grid = element_blank(),
+          strip.text.x = element_text(size = 12),
+          strip.text.y = element_text(size = 14, face = "italic"))
+}
+
+p_niche_sites_1 <- plot_niche_sites(c("mise_en_eau_num", "water_level", "salinity"))
+p_niche_sites_2 <- plot_niche_sites(c("ilr_fines_vs_sand", "organic_matter", "ilr_clay_vs_silt"))
+
+p_niche_sites_ab <- (p_niche_sites_1 | p_niche_sites_2) +
+  plot_annotation(tag_levels = "a") &
+  theme(plot.tag     = element_text(size = 30, face = "bold"),
+        axis.text    = element_text(size = 20),
+        axis.title   = element_text(size = 25),
+        strip.text.x = element_text(size = 25),
+        strip.text.y = element_text(size = 25, face = "italic"))
+
+p_niche_sites_ab
+
+##ggsave("niche_composite_ab_moyenne_sites.svg", plot = p_niche_sites_ab, width = 20, height = 9, units = "in")
+```
+
+```{r}
+#| label: niche-smooths-composite
+#| fig-cap: "Effets partiels des variables environnementales (échelle logit, centrés) pour les trois espèces. Bande : IC à 95 % du terme seul ; edf et significativité issus du GAM."
+#| fig-width: 22
+#| fig-height: 10
+
+uncond_smooth <- FALSE   # TRUE = ajoute l'incertitude sur les paramètres de lissage
+
+# ------------------------------------------------------------------
+# Effet partiel d'UN smooth (équivalent de plot.gam, seWithMean = FALSE)
+# ------------------------------------------------------------------
+smooth_curve <- function(var, model, data, med) {
+  x_seq <- seq(quantile(data[[var]], 0.05, na.rm = TRUE),
+               quantile(data[[var]], 0.95, na.rm = TRUE),
+               length.out = 200)
+
+  nd <- as.data.frame(as.list(med))[rep(1, length(x_seq)), , drop = FALSE]
+  rownames(nd) <- NULL
+  nd[[var]] <- x_seq
+  nd$Year   <- factor(levels(data$Year)[1], levels = levels(data$Year))
+  nd$Site   <- data$Site[1]
+  nd$ID_LAG <- data$ID_LAG[1]
+
+  # Colonnes du smooth concerné dans la matrice de prédiction
+  lab <- if (var == "Surface") "s(log(Surface))" else paste0("s(", var, ")")
+  sm  <- model$smooth[[which(sapply(model$smooth, `[[`, "label") == lab)]]
+  j   <- sm$first.para:sm$last.para
+
+  Xj <- predict(model, newdata = nd, type = "lpmatrix")[, j, drop = FALSE]
+  V  <- vcov(model, unconditional = uncond_smooth)[j, j]
+
+  fit <- drop(Xj %*% coef(model)[j])
+  se  <- sqrt(rowSums((Xj %*% V) * Xj))
+
+  data.frame(variable = var, x = x_seq, fit = fit,
+             lwr = fit - 1.96 * se, upr = fit + 1.96 * se)
+}
+
+# ------------------------------------------------------------------
+# 3 espèces x variables (même ordre que les figures de niche)
+# ------------------------------------------------------------------
+vars_smooth <- ordre_cols_niche          
+
+smooth_all <- bind_rows(lapply(names(modeles_niche), function(k) {
+  m <- modeles_niche[[k]]
+  bind_rows(lapply(vars_smooth, smooth_curve, model = m$model, data = m$data, med = m$med)) %>%
+    mutate(espece = sp_niche[[k]])
+})) %>%
+  mutate(espece = factor(espece, levels = sp_niche),
+         variable_label = factor(unname(vars_env[variable]), levels = unname(vars_env[vars_smooth])))
+
+# Annotations : edf + étoiles (tab_signif, chunk niche-signif)
+annot_smooth <- tab_signif %>%
+  filter(variable %in% vars_smooth) %>%
+  mutate(espece = factor(espece, levels = sp_niche),
+         variable_label = factor(unname(vars_env[variable]), levels = levels(smooth_all$variable_label)),
+         label = paste0("edf = ", round(edf, 1), " ", signif))
+
+# Rug limité à la plage des courbes
+rug_smooth <- rug_niche_all %>%
+  filter(variable_label %in% levels(smooth_all$variable_label)) %>%
+  mutate(variable_label = factor(as.character(variable_label), levels = levels(smooth_all$variable_label)))
+
+# ------------------------------------------------------------------
+# Figure
+# ------------------------------------------------------------------
+p_smooth_all <- ggplot(smooth_all, aes(x, fit)) +
+  geom_hline(yintercept = 0, colour = "grey60", linetype = "dashed") +
+  geom_ribbon(aes(ymin = lwr, ymax = upr, fill = espece), alpha = 0.2) +
+  geom_line(aes(colour = espece), linewidth = 1.2) +
+  geom_rug(data = rug_smooth, aes(x = x), inherit.aes = FALSE, alpha = 0.25, linewidth = 0.3) +
+  geom_text(data = annot_smooth, aes(x = -Inf, y = Inf, label = label),
+            hjust = -0.1, vjust = 1.4, size = 5, inherit.aes = FALSE) +
+  facet_grid(espece ~ variable_label, scales = "free",
+             labeller = labeller(variable_label = label_wrap_gen(14))) +
+  scale_colour_manual(values = col_niche, guide = "none") +
+  scale_fill_manual(values = col_niche, guide = "none") +
+  labs(x = NULL, y = "Partial effect (logit scale)") +
+  theme_bw(base_size = 18) +
+  theme(panel.grid   = element_blank(),
+        axis.text    = element_text(size = 14),
+        strip.text.x = element_text(size = 18),
+        strip.text.y = element_text(size = 18, face = "italic"))
+
+p_smooth_all
+
+##ggsave("niche_smooths_composite.svg", plot = p_smooth_all, width = 22, height = 10, units = "in")
 ```
